@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>MN Sales Tax Lookup — Q4 2025 (General Merchandise)</title>
+<style>
+  :root{--bg:#0b1020;--card:#151a30;--ink:#e9eefc;--muted:#a7b0c6;--primary:#6aa6ff;--border:#242b49;--shadow:0 10px 30px rgba(0,0,0,.35);--radius:16px;--warn:#ffc24d}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:ui-sans-serif,system-ui,-apple-system,Segoe UI,Inter,Roboto,Arial;background:radial-gradient(1000px 500px at 10% 0%,#0e1430 0%,var(--bg) 45%);color:var(--ink)}
+  .wrap{max-width:1080px;margin:40px auto;padding:0 20px}
+  header{display:flex;gap:16px;align-items:center;margin-bottom:24px}
+  .logo{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:linear-gradient(145deg,#2a4fff,#6aa6ff);box-shadow:var(--shadow);color:#fff;font-weight:800}
+  h1{margin:0;font-size:clamp(22px,3vw,30px)}
+  .sub{color:var(--muted);font-size:14px;margin-top:4px}
+  .grid{display:grid;grid-template-columns:1.2fr .8fr;gap:20px}
+  @media (max-width:900px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow)}
+  .panel{padding:20px}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px}
+  .row+.row,.row3+.row3,.row+.row3{margin-top:12px}
+  label{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
+  input,select{width:100%;padding:12px 14px;border-radius:12px;border:1px solid var(--border);background:#0d1226;color:#e9eefc}
+  input:focus,select:focus{outline:none;border-color:var(--primary)}
+  button{border:0;border-radius:12px;padding:12px 16px;font-weight:600;cursor:pointer;background:linear-gradient(145deg,#2a4fff,#6aa6ff);color:#fff;box-shadow:var(--shadow)}
+  .hint{font-size:12px;color:var(--muted);margin-top:8px}
+  .result{display:grid;gap:16px}
+  .rate{font-size:clamp(34px,5vw,46px);font-weight:800;letter-spacing:-.4px}
+  .pill{display:inline-flex;align-items:center;gap:8px;background:#0d1226;border:1px solid var(--border);padding:6px 10px;border-radius:999px;font-size:12px}
+  .badge{display:inline-flex;align-items:center;gap:8px;background:#201400;border:1px solid #6b4d00;color:#ffd88a;padding:6px 10px;border-radius:999px;font-size:12px}
+  .kvs{display:grid;gap:8px}
+  .kv{display:flex;justify-content:space-between;gap:16px;font-family:ui-monospace,Menlo,Consolas,monospace;padding:8px 10px;border-radius:10px;background:#0f1530;border:1px solid var(--border)}
+  .alert{padding:12px 14px;border-radius:12px;border:1px solid var(--border);background:#1b1320;color:#ffd1d1}
+  footer{color:var(--muted);font-size:12px;text-align:center;margin-top:12px}
+  .sep{height:1px;background:var(--border);margin:6px 0}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="logo">MN</div>
+      <div>
+        <h1>MN Sales Tax Lookup</h1>
+      </div>
+    </header>
+
+    <div class="grid">
+      <section class="card panel">
+        <form id="addrForm">
+          <div class="row">
+            <div>
+              <label for="street">Street</label>
+              <input id="street" placeholder="e.g., 4025 Hwy 7" />
+            </div>
+            <div>
+              <label for="city">City</label>
+              <input id="city" placeholder="Optional (ZIP preferred)" />
+            </div>
+          </div>
+          <div class="row3">
+            <div>
+              <label for="state">State</label>
+              <select id="state"><option value="MN" selected>Minnesota (MN)</option></select>
+            </div>
+            <div>
+              <label for="zip">ZIP</label>
+              <input id="zip" inputmode="numeric" pattern="\d{5}(-\d{4})?" placeholder="e.g., 55416" />
+            </div>
+            <div>
+              <label>&nbsp;</label>
+              <button type="submit">Lookup rate</button>
+            </div>
+          </div>
+        </form>
+      </section>
+
+      <aside class="card panel">
+        <div id="result" class="result">
+          <div class="alert">Enter a Minnesota address and press <strong>Lookup rate</strong>.</div>
+        </div>
+        <footer>
+        </footer>
+      </aside>
+    </div>
+  </div>
+
+<script>
+/* ================== Load datasets (MN DOR JSON + ZIP CSV) ================== */
+let TAX = null;
+let ZIPMAP = null;
+
+async function loadDOR() {
+  const res = await fetch('mn_sales_tax_2025q4_augmented.json', { cache:'no-cache' });
+  if (!res.ok) throw new Error('Failed to load DOR dataset JSON');
+  const j = await res.json();
+  const K = j.constants || {};
+  TAX = {
+    state: +(K.state_rate ?? 0.06875),
+    metro: {
+      set: new Set((K.metro?.counties_fips || []).map(s => String(s).slice(0,5))),
+      housing: +(K.metro?.housing ?? 0.0025),
+      transport: +(K.metro?.transportation ?? 0.0075)
+    },
+    countyGeneral: Object.fromEntries(Object.entries(K.county_general_by_fips || {}).map(([k,v]) => [String(k).slice(0,5), +v])),
+    countyTransit: Object.fromEntries(Object.entries(K.county_transit_by_fips || {}).map(([k,v]) => [String(k).slice(0,5), +v])),
+    areaGroups: (K.area_groups || []).map(g => ({ name:String(g.name||''), rate:+g.rate||0, members:new Set((g.members||[]).map(x=>x.toUpperCase())) })),
+    cityLocal: Object.fromEntries(Object.entries(K.city_local_by_county || {}).map(([fips,map]) => [String(fips).slice(0,5), Object.fromEntries(Object.entries(map||{}).map(([c,r]) => [c.toUpperCase(), +r]))]))
+  };
+}
+
+async function loadZIPCSV() {
+  const res = await fetch('TAXRATES_ZIP5_MN202510.csv', { cache:'no-cache' });
+  if (!res.ok) throw new Error('Failed to load ZIP CSV');
+  const text = await res.text();
+  const rows = text.trim().split(/\r?\n/);
+  const hdr = rows.shift().split(',');
+  const idx = Object.fromEntries(hdr.map((h,i)=>[h.trim(), i]));
+  ZIPMAP = {};
+  rows.forEach(line=>{
+    const cols = line.split(',');
+    const zip = cols[idx['ZipCode']]?.trim();
+    if (!zip) return;
+    ZIPMAP[zip] = {
+      taxRegionName: cols[idx['TaxRegionName']]?.trim() || '',
+      combined: +cols[idx['EstimatedCombinedRate']] || 0,
+      state: +cols[idx['StateRate']] || 0,
+      county: +cols[idx['EstimatedCountyRate']] || 0,
+      city: +cols[idx['EstimatedCityRate']] || 0,
+      special: +cols[idx['EstimatedSpecialRate']] || 0,
+      risk: +(cols[idx['RiskLevel']] || 0)
+    };
+  });
+}
+
+/* ================== Utilities ================== */
+const MN_COUNTY_BY_FIPS = {
+  '27001':'Aitkin','27003':'Anoka','27005':'Becker','27007':'Beltrami','27009':'Benton','27011':'Big Stone','27013':'Blue Earth','27015':'Brown',
+  '27017':'Carlton','27019':'Carver','27021':'Cass','27023':'Chippewa','27025':'Chisago','27027':'Clay','27029':'Clearwater','27031':'Cook',
+  '27033':'Cottonwood','27035':'Crow Wing','27037':'Dakota','27039':'Dodge','27041':'Douglas','27043':'Faribault','27045':'Fillmore',
+  '27047':'Freeborn','27049':'Goodhue','27051':'Grant','27053':'Hennepin','27055':'Houston','27057':'Hubbard','27059':'Isanti','27061':'Itasca',
+  '27063':'Jackson','27065':'Kanabec','27067':'Kandiyohi','27069':'Kittson','27071':'Koochiching','27073':'Lac qui Parle','27075':'Lake',
+  '27077':'Lake of the Woods','27079':'Le Sueur','27081':'Lincoln','27083':'Lyon','27085':'McLeod','27087':'Mahnomen','27089':'Marshall',
+  '27091':'Martin','27093':'Meeker','27095':'Mille Lacs','27097':'Morrison','27099':'Mower','27101':'Murray','27103':'Nicollet','27105':'Nobles',
+  '27107':'Norman','27109':'Olmsted','27111':'Otter Tail','27113':'Pennington','27115':'Pine','27117':'Pipestone','27119':'Polk','27121':'Pope',
+  '27123':'Ramsey','27125':'Red Lake','27127':'Redwood','27129':'Renville','27131':'Rice','27133':'Rock','27135':'Roseau','27137':'St Louis',
+  '27139':'Scott','27141':'Sherburne','27143':'Sibley','27145':'Stearns','27147':'Steele','27149':'Stevens','27151':'Swift','27153':'Todd',
+  '27155':'Traverse','27157':'Wabasha','27159':'Wadena','27161':'Waseca','27163':'Washington','27165':'Watonwan','27167':'Wilkin','27169':'Winona',
+  '27171':'Wright','27173':'Yellow Medicine'
+};
+const norm = s => (s||'').toUpperCase().trim().replace(/\./g,'');
+const title = s => (s||'').toLowerCase().replace(/\b([a-z])/g,(_,c)=>c.toUpperCase());
+const aliasPlace = s => (s||'').replace(/\bSAINT\b/gi,'ST').replace(/\s+CITY$/i,'').replace(/\s+(TWP|TOWNSHIP)$/i,'');
+function stripUnit(s=''){
+  return s
+    .replace(/\b(?:suite|ste|unit|apt|apartment|fl|floor)\s*[#\-]?\s*\w+\b/gi,'')
+    .replace(/\s+#\s*\w+\b/gi,'')
+    .replace(/\s{2,}/g,' ')
+    .trim();
+}
+function streetVariants(raw=''){
+  const base = stripUnit(raw);
+  const v = new Set();
+  const n = base
+    .replace(/\b(?:co|cty)\s*(?:\.)?\s*(?:rd|road)\s*(\d+)\b/gi,'County Road $1')
+    .replace(/\b(?:cr|county)\s*(?:rd|road)?\s*(\d+)\b/gi,'County Road $1')
+    .replace(/\b(?:mn|state)\s*(?:hwy|highway|rt|route)?\s*(\d+)\b/gi,'MN Highway $1')
+    .replace(/\b(?:us|u\.s\.)\s*(?:hwy|highway|rt|route)?\s*(\d+)\b/gi,'US Highway $1')
+    .replace(/\b(?:hwy|highway|rt|route)\s*(\d+)\b/gi,'Highway $1');
+  const m = base.match(/\b(\d+)\b/);
+  const num = m ? m[1] : '';
+  if (num){
+    v.add(base); v.add(n);
+    v.add(base.replace(/hwy/i,'MN Highway'));
+    v.add(`MN Highway ${num}`);
+    v.add(`State Highway ${num}`);
+    v.add(`MN-${num}`); v.add(`MN ${num}`); v.add(`Trunk Highway ${num}`); v.add(`Highway ${num}`);
+  } else { v.add(base); v.add(n); }
+  return [...v];
+}
+const fmtPct = n => (n*100).toFixed(3).replace(/\.000$/,'') + '%';
+
+/* ================== JSONP Census ================== */
+function jsonp(url, timeout=15000){
+  return new Promise((resolve, reject)=>{
+    const cb = `__jsonp_cb_${Math.random().toString(36).slice(2)}`;
+    const s = document.createElement('script');
+    s.src = `${url}${url.includes('?')?'&':'?'}callback=${cb}`;
+    let done=false;
+    const cleanup=()=>{ try{ delete window[cb]; s.remove(); }catch{} };
+    const t=setTimeout(()=>{ if(done) return; done=true; cleanup(); reject(new Error('JSONP timeout')); }, timeout);
+    window[cb]=data=>{ if(done) return; done=true; clearTimeout(t); cleanup(); resolve(data); };
+    s.onerror=()=>{ if(done) return; done=true; clearTimeout(t); cleanup(); reject(new Error('JSONP error')); };
+    document.head.appendChild(s);
+  });
+}
+async function locAddress(street, city, state, zip){
+  const u = new URL('https://geocoding.geo.census.gov/geocoder/locations/address');
+  u.searchParams.set('benchmark','Public_AR_Current');
+  if(street) u.searchParams.set('street',street);
+  if(city)   u.searchParams.set('city',city);
+  u.searchParams.set('state',state||'MN');
+  if(zip)    u.searchParams.set('zip',zip);
+  u.searchParams.set('format','jsonp');
+  return jsonp(u.toString()).catch(()=>null);
+}
+async function locOneline(str){
+  const u = new URL('https://geocoding.geo.census.gov/geocoder/locations/onelineaddress');
+  u.searchParams.set('benchmark','Public_AR_Current');
+  u.searchParams.set('format','jsonp');
+  u.searchParams.set('address', str);
+  return jsonp(u.toString()).catch(()=>null);
+}
+async function geogByCoords(lon, lat){
+  const u = new URL('https://geocoding.geo.census.gov/geocoder/geographies/coordinates');
+  u.searchParams.set('x',lon); u.searchParams.set('y',lat);
+  u.searchParams.set('benchmark','Public_AR_Current');
+  u.searchParams.set('vintage','Current_Current');
+  u.searchParams.set('layers','County,Place,County Subdivisions');
+  u.searchParams.set('format','jsonp');
+  return jsonp(u.toString()).catch(()=>null);
+}
+function extractGeographies(resp){
+  const r = resp?.result;
+  if(!r) return null;
+  if (Array.isArray(r.addressMatches) && r.addressMatches[0]?.geographies) return r.addressMatches[0].geographies;
+  if (r.geographies) return r.geographies;
+  return null;
+}
+function parseGeographies(G){
+  if (!G) return null;
+  let countyFIPS='', countyName='', place='', township='';
+  if (G.Counties?.length) {
+    const c = G.Counties[0];
+    countyFIPS = (c.GEOID||'').slice(0,5);
+    countyName = (c.NAME||'').replace(/\s+County$/i,'');
+  } else if (G['County Subdivisions']?.length) {
+    const cs = G['County Subdivisions'][0];
+    countyFIPS = (cs.GEOID||'').slice(0,5);
+    countyName = MN_COUNTY_BY_FIPS[countyFIPS] || '';
+  }
+  place    = (G.Places?.[0]?.BASENAME) || '';
+  township = (G['County Subdivisions']?.[0]?.BASENAME) || '';
+  return { countyFIPS, countyName, place, township };
+}
+function zipMatch(m, want){
+  if (!want) return true;
+  const z = (m?.addressComponents?.zip || '').slice(0,5);
+  return z && z === String(want).slice(0,5);
+}
+
+/* ================== Geocode (strict) with ZIP fallback ================== */
+async function geocodeValidated(street, city, state, zip){
+  const zip5 = (zip||'').slice(0,5);
+  const variants = streetVariants(street);
+
+  // 1) /locations/address (strict match required)
+  for (const v of variants){
+    const LA = await locAddress(v, city, state, zip5);
+    const ms = LA?.result?.addressMatches || [];
+    for (const m of ms){
+      if (!zipMatch(m, zip5)) continue;
+      const cityFromMatch = m?.addressComponents?.city || '';
+      const C = await geogByCoords(m.coordinates.x, m.coordinates.y);
+      const g = parseGeographies(extractGeographies(C)) || parseGeographies(m.geographies);
+      if (g?.countyFIPS){
+        if (!g.place && cityFromMatch) g.place = cityFromMatch;
+        return { ok:true, geo:g, matchedZip:zip5 };
+      }
+    }
+  }
+
+  // 2) /locations/oneline (still requires a match)
+  for (const v of variants){
+    const LZ = await locOneline(`${v}, ${city ? city+', ' : ''}${state} ${zip5}`);
+    const ms = LZ?.result?.addressMatches || [];
+    for (const m of ms){
+      if (!zipMatch(m, zip5)) continue;
+      const cityFromMatch = m?.addressComponents?.city || '';
+      const C = await geogByCoords(m.coordinates.x, m.coordinates.y);
+      const g = parseGeographies(extractGeographies(C));
+      if (g?.countyFIPS){
+        if (!g.place && cityFromMatch) g.place = cityFromMatch;
+        return { ok:true, geo:g, matchedZip:zip5 };
+      }
+    }
+  }
+
+  return { ok:false, matchedZip:zip5 };
+}
+
+/* ================== Rate engine (MN DOR) ================== */
+function computeRate(geo){
+  const fips   = String(geo.countyFIPS).slice(0,5);
+  const plcRaw = norm(geo.place);
+  const plc    = norm(aliasPlace(geo.place));
+  const parts = {
+    state: TAX.state,
+    metroHousing: TAX.metro.set.has(fips) ? TAX.metro.housing : 0,
+    metroTransport: TAX.metro.set.has(fips) ? TAX.metro.transport : 0,
+    countyGeneral: TAX.countyGeneral[fips] || 0,
+    countyTransit: TAX.countyTransit[fips] || 0,
+    areaGroups: 0,
+    cityLocal: 0
+  };
+  for (const g of TAX.areaGroups) {
+    if (g.members.has(plc) || g.members.has(plcRaw)) parts.areaGroups += g.rate;
+  }
+  const cm = TAX.cityLocal[fips] || {};
+  const alt1 = plc.replace(/^ST /,'SAINT ');
+  const alt2 = plc.replace(/^SAINT /,'ST ');
+  if      (cm[plc]    != null) parts.cityLocal = cm[plc];
+  else if (cm[plcRaw] != null) parts.cityLocal = cm[plcRaw];
+  else if (cm[alt1]   != null) parts.cityLocal = cm[alt1];
+  else if (cm[alt2]   != null) parts.cityLocal = cm[alt2];
+
+  const total = +(parts.state + parts.metroHousing + parts.metroTransport + parts.countyGeneral + parts.countyTransit + parts.areaGroups + parts.cityLocal).toFixed(5);
+  return { total, parts };
+}
+
+/* ================== UI helpers ================== */
+function setError(msg){
+  document.getElementById('result').innerHTML =
+    `<div class="alert">${msg}</div>`;
+}
+function renderDOR(info, geo, zipRow){
+  const rows = [
+    ['Minnesota State', fmtPct(info.parts.state)],
+    ...(info.parts.metroHousing   ? [['Metro Housing', fmtPct(info.parts.metroHousing)]] : []),
+    ...(info.parts.metroTransport ? [['Metro Transportation', fmtPct(info.parts.metroTransport)]] : []),
+    ...(info.parts.countyGeneral  ? [['County Other Local', fmtPct(info.parts.countyGeneral)]] : []),
+    ...(info.parts.countyTransit  ? [['County Transit', fmtPct(info.parts.countyTransit)]] : []),
+    ...(info.parts.areaGroups     ? [['Other Area Rate', fmtPct(info.parts.areaGroups)]] : []),
+    ...(info.parts.cityLocal      ? [['Local (City)', fmtPct(info.parts.cityLocal)]] : []),
+  ].map(([k,v])=>`<div class="kv"><div>${k}</div><div>${v}</div></div>`).join('');
+
+  const zipLine = (zipRow
+    ? `<div class="sep"></div>
+       <div class="pill">ZIP dataset check: ${fmtPct(zipRow.combined)} (state ${fmtPct(zipRow.state)}, county ${fmtPct(zipRow.county)}, city ${fmtPct(zipRow.city)}, special ${fmtPct(zipRow.special)})</div>
+       ${Math.abs(zipRow.combined - info.total) > 0.0005 ? '<div class="badge">Heads-up: ZIP estimate differs from address-exact breakdown</div>' : ''}`
+    : '');
+
+  document.getElementById('result').innerHTML = `
+    <div class="pill">Combined Rate</div>
+    <div class="rate">${fmtPct(info.total)}</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <span class="pill">State: MN</span>
+      <span class="pill">County: ${title(geo.countyName||'—')}</span>
+      <span class="pill">Place: ${title(geo.place||'—')}</span>
+    </div>
+    <div class="kvs">${rows}</div>
+    ${zipLine}
+    `;
+}
+function renderZIP(zipRow, zip){
+  document.getElementById('result').innerHTML = `
+    <div class="pill">ZIP-only estimate</div>
+    <div class="rate">${fmtPct(zipRow.combined)}</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <span class="pill">ZIP: ${zip}</span>
+      <span class="pill">Region: ${zipRow.taxRegionName || '—'}</span>
+    </div>
+    <div class="kvs">
+      <div class="kv"><div>Minnesota State</div><div>${fmtPct(zipRow.state)}</div></div>
+      ${zipRow.county ? `<div class="kv"><div>County (ZIP est.)</div><div>${fmtPct(zipRow.county)}</div></div>` : ''}
+      ${zipRow.city ? `<div class="kv"><div>City (ZIP est.)</div><div>${fmtPct(zipRow.city)}</div></div>` : ''}
+      ${zipRow.special ? `<div class="kv"><div>Special (ZIP est.)</div><div>${fmtPct(zipRow.special)}</div></div>` : ''}
+    </div>
+    <div class="sep"></div>
+    <div class="badge">This is a ZIP-code estimate only. Rates within a ZIP can vary. Provide a street + ZIP for address-exact results.</div>
+  `;
+}
+
+/* ================== Entry ================== */
+async function lookup(){
+  try{
+    const street = (document.getElementById('street')?.value || '').trim();
+    const city   = (document.getElementById('city')?.value || '').trim();
+    const state  = document.getElementById('state')?.value || 'MN';
+    const zip    = (document.getElementById('zip')?.value || '').trim();
+
+    if(state !== 'MN'){ setError('This tool only supports Minnesota (MN).'); return; }
+    if(!zip && !street){ setError('Enter at least a ZIP (preferred) or a street.'); return; }
+    if(!TAX) await loadDOR();
+    if(!ZIPMAP) await loadZIPCSV();
+
+    // Strict geocode
+    const g = await geocodeValidated(street, city, state, zip);
+    const zipRow = ZIPMAP?.[String(g.matchedZip||'').slice(0,5)] || null;
+
+    if(!g.ok){
+      if (zipRow) { renderZIP(zipRow, String(g.matchedZip||'').slice(0,5)); return; }
+      setError('Unknown address (no Census match) and no ZIP estimate found. Check the address/ZIP.');
+      return;
+    }
+
+    const info = computeRate(g.geo);
+    renderDOR(info, g.geo, zipRow);
+  }catch(err){
+    console.error(err);
+    setError('Lookup failed. Check your network and try again.');
+  }
+}
+
+/* Wire UI */
+(function wire(){
+  const ready = () => {
+    const form = document.getElementById('addrForm');
+    if (form) form.addEventListener('submit', (e)=>{ e.preventDefault(); lookup(); });
+    const btn = document.querySelector('#addrForm button[type="submit"]');
+    if (btn) btn.addEventListener('click', (e)=>{ e.preventDefault(); lookup(); });
+  };
+  if (document.readyState === 'complete' || document.readyState === 'interactive') ready();
+  else document.addEventListener('DOMContentLoaded', ready);
+})();
+</script>
+</body>
+</html>
